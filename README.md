@@ -82,8 +82,9 @@ production bots or when you already know the Chat ID. Start your bot or send
 it an appropriate message/post before discovering a new chat; it must have
 permission to receive that update.
 
-The test-message command sends only the user-confirmed message to the selected
-chat. Telegram still enforces the bot's access and permissions.
+The test-message composer shows the selected bot and destination. Each explicit
+Send message action sends one message; the composer stays open for further edits
+and sends until closed. Telegram still enforces the bot's access and permissions.
 
 ## Storage and privacy
 

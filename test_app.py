@@ -136,27 +136,38 @@ class TestMessageTests(unittest.TestCase):
         self.app.current.return_value=self.bot
         self.app.current_chat.return_value=self.chat
 
-    def test_cancel_and_invalid_messages_never_send(self):
-        for value in (None,"","   ","a"*4097):
-            with self.subTest(value=str(value)[:20]):
-                self.app.compose_test_message.return_value=value
-                ArkadiaApp.test_message(self.app)
-                self.app.run.assert_not_called()
-
-    def test_one_confirmed_message_to_displayed_destination(self):
-        message="First line\nSecond line"
-        self.app.compose_test_message.return_value=message
+    def test_opening_composer_does_not_send(self):
         ArkadiaApp.test_message(self.app)
         self.app.compose_test_message.assert_called_once_with(self.bot,self.chat)
-        self.app.run.assert_called_once()
-        _,job,success=self.app.run.call_args.args
+        self.app.run.assert_not_called()
+
+    def test_invalid_messages_never_send(self):
+        for value in (None,"","   ","a"*4097):
+            with self.subTest(value=str(value)[:20]):
+                ArkadiaApp.send_test_message(self.app,self.bot,self.chat,value,Mock(),Mock())
+                self.app.run.assert_not_called()
+
+    def test_repeated_messages_to_same_destination(self):
+        on_success=Mock()
+        on_failure=Mock()
         with patch("app.TelegramClient") as client:
-            client.return_value.send.return_value=42
-            self.assertEqual(job(),42)
-            client.assert_called_once_with(TOKEN)
-            client.return_value.send.assert_called_once_with("-100123",message)
-        success(42)
-        self.assertIn("42",self.app.set_status.call_args.args[0])
+            client.return_value.send.side_effect=[42,43]
+            for message,expected in (("First line\nSecond line",42),("Edited message",43)):
+                ArkadiaApp.send_test_message(self.app,self.bot,self.chat,message,on_success,on_failure)
+                _,job,success=self.app.run.call_args.args
+                self.assertIs(self.app.run.call_args.kwargs["failure"],on_failure)
+                self.assertEqual(job(),expected)
+                client.return_value.send.assert_called_with("-100123",message)
+                success(expected)
+            self.assertEqual(client.return_value.send.call_count,2)
+            self.assertEqual(on_success.call_count,2)
+            on_success.assert_called_with(43)
+            on_failure.assert_not_called()
+
+    def test_busy_does_not_send_twice(self):
+        self.app.busy=True
+        ArkadiaApp.send_test_message(self.app,self.bot,self.chat,"Message",Mock(),Mock())
+        self.app.run.assert_not_called()
 
     def test_busy_or_missing_destination_does_not_open_composer(self):
         self.app.busy=True
