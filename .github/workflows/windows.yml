@@ -7,26 +7,56 @@ permissions:
   contents: read
 jobs:
   windows:
-    runs-on: windows-latest
+    runs-on: windows-2025
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+          architecture: x64
       - name: Install build dependency
         run: python -m pip install -r requirements-build.txt
       - name: Test including Windows DPAPI
         run: python -m unittest -v
       - name: Build standalone executable
         run: python -m PyInstaller --noconfirm --clean --onefile --windowed --name Arkadia-Telegram-App app.py
-      - name: Check executable exists
+      - name: Build Windows installer
         shell: pwsh
         run: |
-          if (!(Test-Path dist/Arkadia-Telegram-App.exe)) { throw "Executable not found." }
-          Get-FileHash dist/Arkadia-Telegram-App.exe -Algorithm SHA256
+          .\build-installer.ps1
+      - name: Verify installer and uninstaller
+        shell: pwsh
+        run: |
+          $installDir = Join-Path $env:RUNNER_TEMP 'ArkadiaInstallerTest'
+          $setup = (Resolve-Path dist/Arkadia-Telegram-App-Setup.exe).Path
+          $p = Start-Process $setup -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$installDir`"" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "Setup failed: $($p.ExitCode)" }
+          $original = (Get-FileHash dist/Arkadia-Telegram-App.exe -Algorithm SHA256).Hash
+          $installed = (Get-FileHash "$installDir\Arkadia-Telegram-App.exe" -Algorithm SHA256).Hash
+          if ($original -ne $installed) { throw 'Installed executable differs from standalone.' }
+          $u = Start-Process "$installDir\unins000.exe" -ArgumentList '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
+          if ($u.ExitCode -ne 0) { throw "Uninstall failed: $($u.ExitCode)" }
+          if (Test-Path "$installDir\Arkadia-Telegram-App.exe") { throw 'Uninstall left executable behind.' }
+      - name: Generate SHA256 checksums
+        shell: pwsh
+        run: |
+          foreach ($name in @('Arkadia-Telegram-App.exe', 'Arkadia-Telegram-App-Setup.exe')) {
+            $hash = (Get-FileHash "dist/$name" -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $name" | Set-Content "dist/$name.sha256" -Encoding ascii
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: Arkadia-Telegram-App-Windows
-          path: dist/Arkadia-Telegram-App.exe
+          path: |
+            dist/Arkadia-Telegram-App.exe
+            dist/Arkadia-Telegram-App.exe.sha256
+          if-no-files-found: error
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Arkadia-Telegram-App-Installer
+          path: |
+            dist/Arkadia-Telegram-App-Setup.exe
+            dist/Arkadia-Telegram-App-Setup.exe.sha256
           if-no-files-found: error
           retention-days: 30

@@ -9,7 +9,7 @@ import webbrowser
 from telegram_api import TelegramClient, TelegramError, merge_chat, utc_stamp
 from vault import BotVault, VaultError
 
-VERSION = "1.0.3"
+VERSION = "1.0.4"
 BG = "#0b1018"
 SIDEBAR = "#101824"
 PANEL = "#141f2d"

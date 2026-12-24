@@ -18,27 +18,51 @@ available notification destinations and checking permissions. Created by
 
 ## Windows
 
-Download the Windows executable artifact from the repository's **Actions**
-page after a successful **Build Windows app** workflow (GitHub may require
-sign-in to download). Unzip the artifact and run `Arkadia-Telegram-App.exe`.
-The executable is unsigned; verify the build source and hash before running it.
-Python is not required for the packaged executable.
+Download either artifact from the latest successful **Build Windows app**
+workflow on the [Actions page](https://github.com/JT4G/Arkadia-Telegram-App/actions)
+(GitHub may require sign-in to download). Extract the ZIP before running:
 
-Alternatively, install Python 3.12 from [python.org](https://www.python.org/downloads/)
-with the Windows launcher, and run from a repository checkout:
+| Artifact | Executable |
+| --- | --- |
+| Arkadia-Telegram-App-Windows | `Arkadia-Telegram-App.exe` — standalone, no installation |
+| Arkadia-Telegram-App-Installer | `Arkadia-Telegram-App-Setup.exe` — setup wizard and uninstaller |
+
+Both are Windows 10/11 x64 builds, require no separate Python installation,
+and include a SHA-256 checksum file. Both are unsigned; verify the source and
+checksum before running them. Windows may warn about the unknown publisher.
+The installer uses a per-user install directory, with a Start menu shortcut
+and an optional desktop shortcut. No administrator rights are normally needed.
+Close any running copies before installing, updating or uninstalling.
+
+Both versions (including the source version) use the same encrypted vault for
+the current Windows user. Uninstalling leaves the vault in place intentionally.
+The standalone executable is not a portable data vault.
+
+### Build locally
+
+Install 64-bit Python 3.12 from [python.org](https://www.python.org/downloads/)
+with the Windows launcher. To run from source:
 
 ```powershell
 py -3.12 app.py
 ```
 
-To produce your own standalone executable:
+To build the standalone executable:
 
 ```powershell
 .\build.ps1
 ```
 
-The result is `dist\Arkadia-Telegram-App.exe`. The runtime itself uses only
-Python's standard library, with PyInstaller used only for packaging.
+To build both, also install [Inno Setup 6](https://jrsoftware.org/isinfo.php)
+(version 6.3 or later), then run:
+
+```powershell
+.\build.ps1 -Installer
+```
+
+If the standalone executable is already built from the current source,
+`.\uild-installer.ps1` only compiles the installer. Both outputs are in
+`dist`. PyInstaller and Inno Setup are build-time dependencies only.
 
 ## Telegram discovery limitations
 
