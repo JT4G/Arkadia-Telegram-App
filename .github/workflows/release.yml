@@ -1,0 +1,78 @@
+name: Publish Windows release
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'release/version.txt'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: publish-windows-release
+  cancel-in-progress: false
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/windows.yml
+    permissions:
+      contents: read
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate release version
+        id: version
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+          version = Path("release/version.txt").read_text().strip()
+          match = re.search(r'^VERSION = "([0-9]+\.[0-9]+\.[0-9]+)"$', Path("app.py").read_text(), re.M)
+          if not match or version != match.group(1):
+              raise SystemExit("Release version must match app.py")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print(f"tag=v{version}", file=output)
+          PY
+      - uses: actions/download-artifact@v4
+        with:
+          name: Arkadia-Telegram-App-Windows
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: Arkadia-Telegram-App-Installer
+          path: dist
+      - name: Verify both executable checksums
+        working-directory: dist
+        run: |
+          for file in Arkadia-Telegram-App.exe Arkadia-Telegram-App-Setup.exe; do
+            test -s "$file"
+            sha256sum --check --strict "$file.sha256"
+          done
+      - name: Publish release and assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          set -euo pipefail
+          refs=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$RELEASE_TAG")
+          if jq -e --arg tag "refs/tags/$RELEASE_TAG" 'any(.[]; .ref == $tag)' <<< "$refs" >/dev/null; then
+            echo "Release tag already exists; refusing to overwrite it."
+            exit 1
+          fi
+          gh release create "$RELEASE_TAG" \
+            dist/Arkadia-Telegram-App.exe \
+            dist/Arkadia-Telegram-App-Setup.exe \
+            dist/Arkadia-Telegram-App.exe.sha256 \
+            dist/Arkadia-Telegram-App-Setup.exe.sha256 \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "Arkadia Telegram App $RELEASE_TAG" \
+            --notes-file release/notes.md \
+            --latest

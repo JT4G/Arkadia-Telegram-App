@@ -20,14 +20,18 @@ available notification destinations and checking permissions. Created by
 
 ## Windows
 
-Download either artifact from the latest successful **Build Windows app**
-workflow on the [Actions page](https://github.com/JT4G/Arkadia-Telegram-App/actions)
-(GitHub may require sign-in to download). Extract the ZIP before running:
+Download the latest stable Windows version from the
+[GitHub Releases page](https://github.com/JT4G/Arkadia-Telegram-App/releases/latest).
 
-| Artifact | Executable |
+| File | Description |
 | --- | --- |
-| Arkadia-Telegram-App-Windows | `Arkadia-Telegram-App.exe` — standalone, no installation |
-| Arkadia-Telegram-App-Installer | `Arkadia-Telegram-App-Setup.exe` — setup wizard and uninstaller |
+| `Arkadia-Telegram-App.exe` | Standalone, no installation |
+| `Arkadia-Telegram-App-Setup.exe` | Setup wizard and uninstaller |
+| `*.sha256` | SHA-256 checksum for the corresponding executable |
+
+Development builds remain available as ZIP artifacts on the
+[Actions page](https://github.com/JT4G/Arkadia-Telegram-App/actions).
+Extract artifacts before running the executable.
 
 Both are Windows 10/11 x64 builds, require no separate Python installation,
 and include a SHA-256 checksum file. Both are unsigned; verify the source and
@@ -113,3 +117,13 @@ py -3.12 -m unittest -v
 ```
 
 The API tests use mocked responses. The real DPAPI round-trip test runs on Windows.
+
+## Publishing a release
+
+To publish a new stable release, update the version in `app.py`, then set
+`release/version.txt` to that same version and update `release/notes.md`.
+Committing the changed release version to main triggers the **Publish Windows
+release** workflow. It rebuilds both executables, runs the Windows and installer
+tests, verifies the SHA-256 files, and publishes the versioned GitHub Release.
+Normal development commits continue to produce Actions artifacts only.
+The release workflow will not overwrite an existing tag or release.

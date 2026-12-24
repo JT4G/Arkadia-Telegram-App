@@ -9,7 +9,7 @@ import webbrowser
 from telegram_api import TelegramClient, TelegramError, merge_chat, utc_stamp
 from vault import BotVault, VaultError
 
-VERSION = "1.0.7"
+VERSION = "1.0.8"
 BG = "#0b1018"
 SIDEBAR = "#101824"
 PANEL = "#141f2d"
@@ -234,9 +234,15 @@ class ArkadiaApp:
         self.btn(detbtns,"test","Send test message",self.test_message,True,fill="x",pady=(0,6))
         self.btn(detbtns,"forget","Forget destination",self.forget_chat,fill="x")
         status=tk.Frame(self.root,bg=BG);status.pack(fill="x",padx=22,pady=(11,13))
-        self.status=self.label(status,"",10,MUTED,wraplength=900);self.status.pack(side="left",fill="x",expand=True)
-        credit=self.label(status,"Created by JT4G",9,MUTED,cursor="hand2");credit.pack(side="right")
+        # Reserve the credit space before the expanding status label.
+        credit=self.label(status,"Created by JT4G  ·  jt4g.com",10,CYAN,cursor="hand2",takefocus=True)
+        credit.pack(side="right",padx=(12,0))
+        credit.configure(font=(FONT,10,"underline"))
         credit.bind("<Button-1>",lambda _:webbrowser.open("https://jt4g.com"))
+        credit.bind("<Return>",lambda _:webbrowser.open("https://jt4g.com"))
+        credit.bind("<space>",lambda _:webbrowser.open("https://jt4g.com"))
+        self.status=self.label(status,"",10,MUTED,wraplength=900)
+        self.status.pack(side="left",fill="x",expand=True)
 
     def card(self,parent,col,label):
         p=self.panel(parent);p.grid(row=0,column=col,sticky="nsew",padx=(0 if col==0 else 6,0))
