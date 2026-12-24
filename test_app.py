@@ -4,6 +4,8 @@ import sys
 import tempfile
 import unittest
 import urllib.error
+from unittest.mock import Mock
+from app import ArkadiaApp, destination_table_text
 from pathlib import Path
 
 from telegram_api import TelegramClient, TelegramError, discover_chats, merge_chat, safe_webhook
@@ -79,6 +81,50 @@ class ApiTests(unittest.TestCase):
         result=merge_chat({"id":"-1001","source":"Manual","membership":"administrator"},new)
         self.assertEqual(result["source"],"Manual + discovered")
         self.assertEqual(result["membership"],"administrator")
+
+
+class ClipboardTests(unittest.TestCase):
+    def test_destination_export_preserves_order_and_ids(self):
+        rows=[("Alerts","Channel","-1001234567890123"),
+              ("Testing","Supergroup","-1009876543210987"),
+              ("J","Private","123456789")]
+        self.assertEqual(destination_table_text(rows),
+            "Name\tType\tChat ID\nAlerts\tChannel\t-1001234567890123\n"
+            "Testing\tSupergroup\t-1009876543210987\nJ\tPrivate\t123456789")
+
+    def test_destination_export_keeps_control_chars_in_one_cell(self):
+        self.assertEqual(destination_table_text([("one\ttwo\nthree","Group","-12")]),
+                         "Name\tType\tChat ID\none two three\tGroup\t-12")
+
+    def test_copy_all_uses_only_current_table_and_ignores_selection(self):
+        app=Mock()
+        app.busy=False
+        app.current.return_value={"token":TOKEN}
+        app.tree.get_children.return_value=("1","2")
+        app.tree.item.side_effect=[("Status","Channel","-1001"),("Alerts","Group","-1002")]
+        ArkadiaApp.copy_all_destinations(app)
+        app.copy.assert_called_once_with(
+            "Name\tType\tChat ID\nStatus\tChannel\t-1001\nAlerts\tGroup\t-1002",
+            "2 destinations")
+        app.tree.selection.assert_not_called()
+
+    def test_empty_table_does_not_clear_clipboard(self):
+        app=Mock()
+        app.busy=False
+        app.current.return_value={"chats":{}}
+        app.tree.get_children.return_value=()
+        ArkadiaApp.copy_all_destinations(app)
+        app.copy.assert_not_called()
+
+    def test_no_bot_or_busy_does_not_copy(self):
+        app=Mock()
+        app.busy=True
+        ArkadiaApp.copy_all_destinations(app)
+        app.copy.assert_not_called()
+        app.busy=False
+        app.current.return_value=None
+        ArkadiaApp.copy_all_destinations(app)
+        app.copy.assert_not_called()
 
 
 class VaultTests(unittest.TestCase):

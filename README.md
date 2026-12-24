@@ -14,6 +14,8 @@ available notification destinations and checking permissions. Created by
 - Look up a known numeric Chat ID or public @channel username.
 - Inspect chat metadata and the bot's membership and available permissions.
 - Copy Bot IDs, Chat IDs and public usernames; send a confirmed test message.
+- Copy all known destinations for the selected bot as a tab-separated table
+  (Name, Type, Chat ID) via the table button, chat context menu or Ctrl+Shift+C.
 - Remove a local saved bot or destination without modifying Telegram itself.
 
 ## Windows

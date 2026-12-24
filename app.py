@@ -9,7 +9,7 @@ import webbrowser
 from telegram_api import TelegramClient, TelegramError, merge_chat, utc_stamp
 from vault import BotVault, VaultError
 
-VERSION = "1.0.4"
+VERSION = "1.0.5"
 BG = "#0b1018"
 SIDEBAR = "#101824"
 PANEL = "#141f2d"
@@ -77,6 +77,16 @@ def local_date(value):
         return datetime.fromisoformat(value).astimezone().strftime("%d %b %Y, %H:%M")
     except (ValueError,TypeError,OverflowError):
         return "—"
+
+
+def destination_table_text(rows):
+    """Export the three displayed columns as a clipboard-ready TSV table."""
+    def cell(value):
+        return str(value).replace("\t", " ").replace("\r", " ").replace("\n", " ")
+
+    lines = ["Name\tType\tChat ID"]
+    lines.extend("\t".join(cell(value) for value in row) for row in rows)
+    return "\n".join(lines)
 
 
 class ArkadiaApp:
@@ -203,7 +213,10 @@ class ArkadiaApp:
         self.tree.bind("<Button-3>",self.chat_context_menu)
         self.tree.bind("<Control-c>",self.copy_chat_shortcut)
         self.tree.bind("<Control-C>",self.copy_chat_shortcut)
+        self.tree.bind("<Control-Shift-c>",self.copy_all_shortcut)
+        self.tree.bind("<Control-Shift-C>",self.copy_all_shortcut)
         self.chat_menu=None
+        self.btn(tablebox,"copyall","Copy all destinations",self.copy_all_destinations,fill="x",padx=10,pady=(0,8))
         self.label(tablebox,"Telegram does not expose a full chat-membership list.",9,MUTED,bg=PANEL,wraplength=400).pack(anchor="w",padx=14,pady=(0,12))
 
         details=self.panel(middle);details.grid(row=0,column=1,sticky="nsew")
@@ -249,6 +262,8 @@ class ArkadiaApp:
         self.buttons["copyid"].configure(text="Copy Chat ID" if chat else "Copy Bot ID")
         for name,b in self.buttons.items():
             enabled=not self.busy and (name=="add" or (bot and name not in {"inspect","copychat","test","forget"}) or (chat and name in {"inspect","copychat","test","forget"}))
+            if name=="copyall":
+                enabled=not self.busy and bot and bool(self.tree.get_children())
             b.configure(state="normal" if enabled else "disabled")
 
     def save(self):
@@ -388,6 +403,7 @@ class ArkadiaApp:
         for label, action, enabled in (
             ("Copy Chat ID",self.copy_chat,True),
             ("Copy username",self.copy_username,bool(chat.get("username"))),
+            ("Copy all destinations",self.copy_all_destinations,True),
             ("Inspect permissions",self.inspect,True),
         ):
             button=tk.Button(frame,text=label,command=lambda a=action:invoke(a),
@@ -448,6 +464,10 @@ class ArkadiaApp:
 
     def copy_chat_shortcut(self,_=None):
         if not self.busy:self.copy_chat()
+        return "break"
+
+    def copy_all_shortcut(self,_=None):
+        self.copy_all_destinations()
         return "break"
 
     def run(self,label,job,success):
@@ -580,6 +600,15 @@ class ArkadiaApp:
     def copy_chat(self):
         chat=self.current_chat()
         if chat:self.copy(chat["id"],"Chat ID")
+
+    def copy_all_destinations(self):
+        if self.busy or not self.current():
+            return
+        rows=[self.tree.item(row,"values") for row in self.tree.get_children()]
+        if not rows:
+            self.set_status("No destinations to copy.",AMBER)
+            return
+        self.copy(destination_table_text(rows),f"{len(rows)} destination{'s' if len(rows)!=1 else ''}")
 
     def test_message(self):
         bot=self.current();chat=self.current_chat()
