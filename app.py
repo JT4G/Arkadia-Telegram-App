@@ -9,7 +9,7 @@ import webbrowser
 from telegram_api import TelegramClient, TelegramError, merge_chat, utc_stamp
 from vault import BotVault, VaultError
 
-VERSION = "1.0.2"
+VERSION = "1.0.3"
 BG = "#0b1018"
 SIDEBAR = "#101824"
 PANEL = "#141f2d"
@@ -203,12 +203,7 @@ class ArkadiaApp:
         self.tree.bind("<Button-3>",self.chat_context_menu)
         self.tree.bind("<Control-c>",self.copy_chat_shortcut)
         self.tree.bind("<Control-C>",self.copy_chat_shortcut)
-        self.chat_menu=tk.Menu(self.root,tearoff=False,bg=PANEL,fg=INK,
-                               activebackground="#24464c",activeforeground=INK)
-        self.chat_menu.add_command(label="Copy Chat ID",command=self.copy_chat)
-        self.chat_menu.add_command(label="Copy username",command=self.copy_username)
-        self.chat_menu.add_separator()
-        self.chat_menu.add_command(label="Inspect permissions",command=self.inspect)
+        self.chat_menu=None
         self.label(tablebox,"Telegram does not expose a full chat-membership list.",9,MUTED,bg=PANEL,wraplength=400).pack(anchor="w",padx=14,pady=(0,12))
 
         details=self.panel(middle);details.grid(row=0,column=1,sticky="nsew")
@@ -356,18 +351,100 @@ class ArkadiaApp:
         self.chat_id=selection[0] if selection else None
         self.render_detail();self.update_buttons()
 
+    def close_chat_menu(self):
+        popup=self.chat_menu
+        self.chat_menu=None
+        if popup is not None:
+            try:
+                if popup.grab_current() == popup:
+                    popup.grab_release()
+                popup.destroy()
+            except tk.TclError:
+                pass
+
     def chat_context_menu(self,event):
         if self.busy:return
         row=self.tree.identify_row(event.y)
         if not row:return
+        self.close_chat_menu()
         self.tree.selection_set(row);self.tree.focus(row);self.chat_changed()
         chat=self.current_chat()
         if not chat:return
-        self.chat_menu.entryconfigure("Copy username",state="normal" if chat.get("username") else "disabled")
+        # A non-native popup avoids the old Win32 menu font, border and DPI mismatch.
+        popup=tk.Toplevel(self.root,bg=PANEL,highlightbackground=BORDER,highlightthickness=1)
+        self.chat_menu=popup
+        popup.withdraw()
+        popup.overrideredirect(True)
+        popup.transient(self.root)
+        frame=tk.Frame(popup,bg=PANEL,padx=4,pady=4)
+        frame.pack(fill="both",expand=True)
+
+        def invoke(action):
+            self.close_chat_menu()
+            self.tree.focus_set()
+            action()
+
+        buttons=[]
+        for label, action, enabled in (
+            ("Copy Chat ID",self.copy_chat,True),
+            ("Copy username",self.copy_username,bool(chat.get("username"))),
+            ("Inspect permissions",self.inspect,True),
+        ):
+            button=tk.Button(frame,text=label,command=lambda a=action:invoke(a),
+                             font=(FONT,10),anchor="w",bg=PANEL,fg=INK,
+                             activebackground="#24464c",activeforeground=INK,
+                             disabledforeground=MUTED,relief="flat",borderwidth=0,
+                             highlightthickness=0,padx=12,pady=6,
+                             width=21,takefocus=enabled,
+                             state="normal" if enabled else "disabled",cursor="hand2" if enabled else "arrow")
+            button.pack(fill="x")
+            if enabled:
+                buttons.append(button)
+                button.bind("<Enter>",lambda e:e.widget.configure(bg="#24464c"))
+                button.bind("<Leave>",lambda e:e.widget.configure(bg=PANEL))
+                button.bind("<FocusIn>",lambda e:e.widget.configure(bg="#24464c"))
+                button.bind("<FocusOut>",lambda e:e.widget.configure(bg=PANEL))
+                button.bind("<Return>",lambda e:(e.widget.invoke(),"break")[1])
+        popup.update_idletasks()
+        x=max(self.root.winfo_rootx(),min(event.x_root,self.root.winfo_rootx()+self.root.winfo_width()-popup.winfo_reqwidth()))
+        y=max(self.root.winfo_rooty(),min(event.y_root,self.root.winfo_rooty()+self.root.winfo_height()-popup.winfo_reqheight()))
+        popup.geometry(f"+{x}+{y}")
+
+        def outside(e):
+            if not (popup.winfo_rootx()<=e.x_root<popup.winfo_rootx()+popup.winfo_width()
+                    and popup.winfo_rooty()<=e.y_root<popup.winfo_rooty()+popup.winfo_height()):
+                self.close_chat_menu()
+                return "break"
+
+        def check_focus():
+            if self.chat_menu is popup:
+                focus=self.root.focus_get()
+                if focus is None or not str(focus).startswith(str(popup)):
+                    self.close_chat_menu()
+
+        def move_focus(step):
+            if not buttons:return "break"
+            current=self.root.focus_get()
+            idx=buttons.index(current) if current in buttons else 0
+            buttons[(idx+step)%len(buttons)].focus_set()
+            return "break"
+
+        popup.bind("<Button-1>",outside)
+        popup.bind("<Button-3>",outside)
+        popup.bind("<Escape>",lambda _:(self.close_chat_menu(),self.tree.focus_set(),"break")[-1])
+        popup.bind("<Up>",lambda _:move_focus(-1))
+        popup.bind("<Down>",lambda _:move_focus(1))
+        popup.bind("<FocusOut>",lambda _:self.root.after_idle(check_focus))
+        popup.deiconify()
+        popup.lift()
+        popup.update_idletasks()
         try:
-            self.chat_menu.tk_popup(event.x_root,event.y_root)
-        finally:
-            self.chat_menu.grab_release()
+            popup.grab_set()
+        except tk.TclError:
+            # Keyboard/focus-out dismissal still works if the window manager
+            # does not permit a local grab.
+            pass
+        buttons[0].focus_force()
 
     def copy_chat_shortcut(self,_=None):
         if not self.busy:self.copy_chat()
@@ -523,6 +600,7 @@ class ArkadiaApp:
             if saved:self.set_status("Destination forgotten locally.",GREEN)
 
     def close(self):
+        self.close_chat_menu()
         self.executor.shutdown(wait=False,cancel_futures=True)
         self.root.destroy()
 
