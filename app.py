@@ -1,0 +1,473 @@
+"""Arkadia Telegram App — local Windows desktop utility."""
+import sys
+import tkinter as tk
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+from tkinter import ttk, messagebox, simpledialog
+import webbrowser
+
+from telegram_api import TelegramClient, TelegramError, merge_chat, utc_stamp
+from vault import BotVault, VaultError
+
+VERSION = "1.0.0"
+BG = "#0b1018"
+SIDEBAR = "#101824"
+PANEL = "#141f2d"
+BORDER = "#263547"
+INK = "#e7eef7"
+MUTED = "#8e9eb3"
+CYAN = "#47d8d0"
+GREEN = "#52df9a"
+AMBER = "#f4b75f"
+RED = "#ff7889"
+FONT = "Segoe UI"
+
+
+def pretty_key(value):
+    return value.replace("_"," ").capitalize()
+
+
+def local_date(value):
+    if not value:
+        return "—"
+    try:
+        if isinstance(value,(float,int)):
+            return datetime.fromtimestamp(value).strftime("%d %b %Y, %H:%M")
+        return datetime.fromisoformat(value).astimezone().strftime("%d %b %Y, %H:%M")
+    except (ValueError,TypeError,OverflowError):
+        return "—"
+
+
+class ArkadiaApp:
+    def __init__(self, root):
+        self.root = root
+        self.vault = BotVault()
+        self.bots = self.vault.load() if sys.platform=="win32" else []
+        self.executor=ThreadPoolExecutor(max_workers=1)
+        self.future=None
+        self.selected=None
+        self.chat_id=None
+        self.bot_ids=[]
+        self.busy=False
+        self.buttons={}
+        self.root.title(f"Arkadia Telegram App  ·  {VERSION}")
+        self.root.geometry("1280x800")
+        self.root.minsize(1020,660)
+        self.root.configure(bg=BG)
+        self.root.protocol("WM_DELETE_WINDOW",self.close)
+        self.style()
+        self.build()
+        self.refresh_bot_list()
+        self.set_status("Ready. Add a bot to get started." if not self.bots else "Saved bots loaded from Windows encrypted storage.")
+        if sys.platform!="win32":
+            self.set_status("Development mode: tokens will not be saved outside Windows.",AMBER)
+
+    def style(self):
+        style=ttk.Style(self.root)
+        style.theme_use("clam")
+        style.configure(".",font=(FONT,10),background=BG,foreground=INK)
+        style.configure("TFrame",background=BG)
+        style.configure("Panel.TFrame",background=PANEL)
+        style.configure("Side.TFrame",background=SIDEBAR)
+        style.configure("TButton",font=(FONT,10,"bold"),padding=(12,9),background="#263547",foreground=INK,borderwidth=0,relief="flat")
+        style.map("TButton",background=[("disabled","#1a2533"),("active","#344b60")],foreground=[("disabled","#607187")])
+        style.configure("Accent.TButton",background=CYAN,foreground="#092026",font=(FONT,10,"bold"))
+        style.map("Accent.TButton",background=[("disabled","#263b40"),("active","#70ebe3")],foreground=[("disabled","#728d90")])
+        style.configure("Treeview",background=PANEL,fieldbackground=PANEL,foreground=INK,borderwidth=0,rowheight=33,font=(FONT,10))
+        style.configure("Treeview.Heading",background="#1d2b3b",foreground=MUTED,font=(FONT,10,"bold"),padding=(8,8),relief="flat")
+        style.map("Treeview",background=[("selected","#24464c")],foreground=[("selected",INK)])
+        style.configure("Vertical.TScrollbar",background="#34465a",troughcolor=PANEL,borderwidth=0,arrowsize=12)
+
+    def label(self,parent,text="",size=10,color=INK,bold=False,bg=BG,**kw):
+        return tk.Label(parent,text=text,font=(FONT,size,"bold" if bold else "normal"),fg=color,bg=bg,anchor="w",**kw)
+
+    def panel(self,parent,bg=PANEL):
+        return tk.Frame(parent,bg=bg,highlightbackground=BORDER,highlightthickness=1)
+
+    def btn(self,parent,name,text,command,accent=False,**pack):
+        b=ttk.Button(parent,text=text,command=command,style="Accent.TButton" if accent else "TButton")
+        self.buttons[name]=b
+        if pack:
+            b.pack(**pack)
+        return b
+
+    def build(self):
+        top=tk.Frame(self.root,bg=BG)
+        top.pack(fill="x",padx=22,pady=(18,14))
+        logo=tk.Label(top,text="A",font=(FONT,20,"bold"),fg=CYAN,bg="#153c42",width=3,height=1,padx=5,pady=7)
+        logo.pack(side="left",padx=(0,13))
+        title=tk.Frame(top,bg=BG);title.pack(side="left")
+        self.label(title,"Arkadia Telegram App",22,bold=True).pack(anchor="w")
+        self.label(title,"Bot management & notification destinations",10,MUTED).pack(anchor="w")
+        self.label(top,"LOCAL • WINDOWS",10,CYAN,bold=True).pack(side="right",anchor="e")
+        body=tk.Frame(self.root,bg=BG)
+        body.pack(fill="both",expand=True,padx=22)
+        body.grid_columnconfigure(1,weight=1)
+        body.grid_rowconfigure(0,weight=1)
+        left=self.panel(body,SIDEBAR);left.grid(row=0,column=0,sticky="nsew",padx=(0,12))
+        left.configure(width=230)
+        left.grid_propagate(False)
+        left.grid_columnconfigure(0,weight=1)
+        left.grid_rowconfigure(2,weight=1)
+        left.grid_rowconfigure(3,weight=0)
+        self.label(left,"Saved bots",13,bold=True,bg=SIDEBAR).grid(row=0,column=0,sticky="ew",padx=14,pady=(15,6))
+        self.btn(left,"add","+ Add bot",self.add_bot,True).grid(row=1,column=0,sticky="ew",padx=14,pady=(0,10))
+        self.botlist=tk.Listbox(left,bg=SIDEBAR,fg=INK,selectbackground="#24464c",selectforeground=CYAN,
+                                highlightthickness=0,borderwidth=0,font=(FONT,11),activestyle="none",
+                                exportselection=False,selectmode="browse")
+        self.botlist.grid(row=2,column=0,sticky="nsew",padx=10,pady=(0,7))
+        self.botlist.bind("<<ListboxSelect>>",self.bot_changed)
+        leftactions=tk.Frame(left,bg=SIDEBAR);leftactions.grid(row=3,column=0,sticky="ew",padx=14,pady=(0,14))
+        self.btn(leftactions,"rotate","Update token",self.update_token,fill="x",pady=(0,6))
+        self.btn(leftactions,"remove","Remove bot",self.remove_bot,fill="x",pady=(0,8))
+        self.label(leftactions,"Tokens encrypted by Windows",9,MUTED,bg=SIDEBAR,wraplength=190).pack(anchor="w")
+
+        right=tk.Frame(body,bg=BG);right.grid(row=0,column=1,sticky="nsew")
+        right.grid_columnconfigure(0,weight=1);right.grid_rowconfigure(2,weight=1)
+        topcards=tk.Frame(right,bg=BG);topcards.grid(row=0,column=0,sticky="ew",pady=(0,12))
+        for i in range(3):topcards.grid_columnconfigure(i,weight=1,uniform="cards")
+        self.bot_name,self.bot_sub=self.card(topcards,0,"BOT IDENTITY")
+        self.hook_title,self.hook_sub=self.card(topcards,1,"WEBHOOK")
+        self.chat_count,self.chat_sub=self.card(topcards,2,"KNOWN DESTINATIONS")
+        actions=tk.Frame(right,bg=BG);actions.grid(row=1,column=0,sticky="ew",pady=(0,10))
+        self.btn(actions,"discover","Discover chats",self.discover,True,side="left",padx=(0,7))
+        self.btn(actions,"manual","Lookup chat",self.manual,side="left",padx=(0,7))
+        self.btn(actions,"refresh","Refresh bot info",self.refresh_info,side="left",padx=(0,7))
+        self.btn(actions,"copybot","Copy Bot ID",self.copy_bot,side="right")
+        self.btn(actions,"copyname","Copy username",self.copy_username,side="right",padx=(0,7))
+        middle=tk.Frame(right,bg=BG);middle.grid(row=2,column=0,sticky="nsew")
+        middle.grid_columnconfigure(0,weight=3,minsize=420)
+        middle.grid_columnconfigure(1,weight=2,minsize=260)
+        middle.grid_rowconfigure(0,weight=1)
+        tablebox=self.panel(middle);tablebox.grid(row=0,column=0,sticky="nsew",padx=(0,10))
+        self.label(tablebox,"Notification destinations",13,bold=True,bg=PANEL).pack(anchor="w",padx=14,pady=(13,3))
+        self.label(tablebox,"Discovered and manually added chats",9,MUTED,bg=PANEL).pack(anchor="w",padx=14,pady=(0,12))
+        tbl=tk.Frame(tablebox,bg=PANEL);tbl.pack(fill="both",expand=True,padx=10,pady=(0,8))
+        tbl.grid_columnconfigure(0,weight=1);tbl.grid_rowconfigure(0,weight=1)
+        self.tree=ttk.Treeview(tbl,columns=("name","type","id"),show="headings",selectmode="browse")
+        self.tree.heading("name",text="Name");self.tree.heading("type",text="Type");self.tree.heading("id",text="Chat ID")
+        self.tree.column("name",width=155,minwidth=90,stretch=True)
+        self.tree.column("type",width=82,minwidth=60,stretch=False)
+        self.tree.column("id",width=130,minwidth=115,stretch=True)
+        self.tree.grid(row=0,column=0,sticky="nsew")
+        scrollbar=ttk.Scrollbar(tbl,orient="vertical",command=self.tree.yview)
+        self.tree.configure(yscrollcommand=scrollbar.set);scrollbar.grid(row=0,column=1,sticky="ns")
+        self.tree.bind("<<TreeviewSelect>>",self.chat_changed)
+        self.tree.bind("<Double-1>",lambda _: self.inspect())
+        self.label(tablebox,"Telegram does not expose a full chat-membership list.",9,MUTED,bg=PANEL,wraplength=400).pack(anchor="w",padx=14,pady=(0,12))
+
+        details=self.panel(middle);details.grid(row=0,column=1,sticky="nsew")
+        self.label(details,"Details",13,bold=True,bg=PANEL).pack(anchor="w",padx=14,pady=(13,6))
+        self.detail_title=self.label(details,"Select a chat",13,CYAN,bold=True,bg=PANEL,wraplength=275)
+        self.detail_title.pack(fill="x",padx=14,pady=(0,6))
+        detwrap=tk.Frame(details,bg=PANEL);detwrap.pack(fill="both",expand=True,padx=12,pady=(0,8))
+        self.detail=tk.Text(detwrap,bg=PANEL,fg=INK,font=(FONT,10),highlightthickness=0,borderwidth=0,wrap="word",height=11,cursor="arrow",padx=3,pady=3)
+        detscroll=ttk.Scrollbar(detwrap,orient="vertical",command=self.detail.yview)
+        self.detail.configure(yscrollcommand=detscroll.set);detscroll.pack(side="right",fill="y");self.detail.pack(fill="both",expand=True)
+        self.detail.configure(state="disabled")
+        detbtns=tk.Frame(details,bg=PANEL);detbtns.pack(fill="x",padx=12,pady=(0,12))
+        self.btn(detbtns,"inspect","Inspect permissions",self.inspect,fill="x",pady=(0,6))
+        self.btn(detbtns,"copychat","Copy Chat ID",self.copy_chat,fill="x",pady=(0,6))
+        self.btn(detbtns,"test","Send test message",self.test_message,True,fill="x",pady=(0,6))
+        self.btn(detbtns,"forget","Forget destination",self.forget_chat,fill="x")
+        status=tk.Frame(self.root,bg=BG);status.pack(fill="x",padx=22,pady=(11,13))
+        self.status=self.label(status,"",10,MUTED,wraplength=900);self.status.pack(side="left",fill="x",expand=True)
+        credit=self.label(status,"Created by JT4G",9,MUTED,cursor="hand2");credit.pack(side="right")
+        credit.bind("<Button-1>",lambda _:webbrowser.open("https://jt4g.com"))
+
+    def card(self,parent,col,label):
+        p=self.panel(parent);p.grid(row=0,column=col,sticky="nsew",padx=(0 if col==0 else 6,0))
+        self.label(p,label,9,MUTED,bold=True,bg=PANEL).pack(anchor="w",padx=14,pady=(12,5))
+        value=self.label(p,"—",17,bold=True,bg=PANEL,wraplength=260)
+        value.pack(fill="x",padx=14)
+        sub=self.label(p,"",9,MUTED,bg=PANEL,wraplength=260)
+        sub.pack(fill="x",padx=14,pady=(3,12))
+        return value,sub
+
+    def set_status(self,text,color=MUTED):
+        self.status.configure(text=text,fg=color)
+
+    def current(self):
+        return next((bot for bot in self.bots if str(bot["info"]["id"])==self.selected),None)
+
+    def current_chat(self):
+        bot=self.current()
+        return bot.get("chats",{}).get(self.chat_id) if bot and self.chat_id else None
+
+    def update_buttons(self):
+        bot=bool(self.current());chat=bool(self.current_chat())
+        for name,b in self.buttons.items():
+            enabled=not self.busy and (name=="add" or (bot and name not in {"inspect","copychat","test","forget"}) or (chat and name in {"inspect","copychat","test","forget"}))
+            b.configure(state="normal" if enabled else "disabled")
+
+    def save(self):
+        if sys.platform!="win32":
+            return False
+        try:
+            self.vault.save(self.bots)
+            return True
+        except VaultError as exc:
+            messagebox.showerror("Secure storage failed",str(exc),parent=self.root)
+            self.set_status("Changes are in memory only; encrypted storage failed.",RED)
+            return False
+
+    def refresh_bot_list(self, choose=None):
+        selected=choose or self.selected
+        self.botlist.delete(0,tk.END)
+        self.bot_ids=[]
+        for bot in self.bots:
+            info=bot["info"]
+            self.bot_ids.append(str(info["id"]))
+            self.botlist.insert(tk.END,info.get("first_name") or info.get("username") or str(info["id"]))
+        if selected in self.bot_ids:
+            idx=self.bot_ids.index(selected)
+        else:
+            idx=0 if self.bot_ids else None
+        if idx is not None:
+            self.botlist.selection_set(idx);self.botlist.see(idx);self.selected=self.bot_ids[idx]
+        else:
+            self.selected=None
+        self.chat_id=None
+        self.render()
+
+    def bot_changed(self,_=None):
+        selected=self.botlist.curselection()
+        if selected:
+            new=self.bot_ids[selected[0]]
+            if new!=self.selected:
+                self.selected=new;self.chat_id=None;self.render()
+
+    def render(self):
+        bot=self.current()
+        selection=self.chat_id
+        self.tree.delete(*self.tree.get_children())
+        if bot:
+            info=bot["info"];hook=bot.get("webhook")
+            self.bot_name.configure(text=info.get("first_name","Telegram bot"))
+            self.bot_sub.configure(text=f"@{info.get('username','—')}  ·  ID {info['id']}")
+            if hook is None:
+                self.hook_title.configure(text="Unknown",fg=AMBER);self.hook_sub.configure(text="Refresh bot info to check.")
+            else:
+                self.hook_title.configure(text="Configured" if hook["configured"] else "Not configured",fg=AMBER if hook["configured"] else GREEN)
+                self.hook_sub.configure(text=f"{hook.get('pending',0)} pending updates"+(f"  ·  {hook['host']}" if hook["host"] else ""))
+            chats=bot.get("chats",{})
+            self.chat_count.configure(text=str(len(chats)),fg=INK)
+            self.chat_sub.configure(text="Private chats, groups and channels")
+            for record in sorted(chats.values(),key=lambda x:(x.get("type",""),x.get("name","").lower())):
+                self.tree.insert("","end",iid=record["id"],values=(record["name"],record["type"].capitalize(),record["id"]))
+            if selection in chats:
+                self.tree.selection_set(selection);self.chat_id=selection
+            else:
+                self.chat_id=None
+        else:
+            self.bot_name.configure(text="No bot selected");self.bot_sub.configure(text="Add your first Telegram bot")
+            self.hook_title.configure(text="—",fg=INK);self.hook_sub.configure(text="Webhook status")
+            self.chat_count.configure(text="0");self.chat_sub.configure(text="Discover or add destinations")
+            self.chat_id=None
+        self.render_detail();self.update_buttons()
+
+    def render_detail(self):
+        chat=self.current_chat();bot=self.current()
+        lines=[]
+        if chat:
+            self.detail_title.configure(text=chat["name"])
+            lines=[f"Chat ID: {chat['id']}",f"Type: {chat['type']}",f"Username: @{chat['username']}" if chat.get("username") else "Username: —",
+                   f"Source: {chat.get('source','—')}",f"Bot membership: {chat.get('membership','Not checked')}",f"Last checked: {local_date(chat.get('seen'))}"]
+            if chat.get("description"):
+                lines.extend(["","Description",str(chat["description"])])
+            if chat.get("permissions"):
+                lines.extend(["","Bot permissions"]+[f"{pretty_key(k)}: {'Yes' if v else 'No'}" for k,v in sorted(chat["permissions"].items())])
+        elif bot:
+            self.detail_title.configure(text="Bot capabilities")
+            info=bot["info"];hook=bot.get("webhook") or {}
+            lines=[f"Bot ID: {info['id']}", f"Username: @{info.get('username','—')}", ""]
+            for key,value in info.items():
+                if isinstance(value,bool):
+                    lines.append(f"{pretty_key(key)}: {'Yes' if value else 'No'}")
+            if hook.get("configured"):
+                lines.extend(["","Webhook",f"Host: {hook.get('host','—')}",f"Pending updates: {hook.get('pending',0)}",f"Last error: {local_date(hook.get('last_error_date'))}"])
+            lines.extend(["","Select a chat to view its details and send a test message."])
+        else:
+            self.detail_title.configure(text="Get started")
+            lines=["Add a bot using its BotFather token.","","Your saved bots and conversation destinations are encrypted locally on Windows.","","No token is sent anywhere except Telegram's official API."]
+        self.detail.configure(state="normal");self.detail.delete("1.0","end");self.detail.insert("1.0","\n".join(lines));self.detail.configure(state="disabled")
+
+    def chat_changed(self,_=None):
+        selection=self.tree.selection()
+        self.chat_id=selection[0] if selection else None
+        self.render_detail();self.update_buttons()
+
+    def run(self,label,job,success):
+        if self.busy:
+            return
+        self.busy=True;self.update_buttons();self.set_status(label+"…",CYAN)
+        self.future=self.executor.submit(job)
+        def check():
+            if not self.future.done():
+                self.root.after(80,check);return
+            future=self.future;self.future=None
+            self.busy=False;self.update_buttons()
+            try:
+                result=future.result()
+                success(result)
+            except TelegramError as exc:
+                self.set_status(str(exc),RED);messagebox.showwarning("Telegram",str(exc),parent=self.root)
+            except Exception:
+                self.set_status("Operation failed. Please try again.",RED)
+                messagebox.showerror("Arkadia Telegram App","Unexpected error. No token or raw response was logged.",parent=self.root)
+        self.root.after(80,check)
+
+    def prompt_token(self,title):
+        return simpledialog.askstring(title,"Paste your Telegram BotFather token:",show="•",parent=self.root)
+
+    def add_bot(self):
+        token=self.prompt_token("Add Telegram bot")
+        if not token:return
+        self.validate_token(token,None)
+
+    def update_token(self):
+        bot=self.current()
+        if not bot:return
+        token=self.prompt_token("Update token")
+        if not token:return
+        self.validate_token(token,str(bot["info"]["id"]))
+
+    def validate_token(self,token,expected):
+        def job():
+            client=TelegramClient(token);info=client.identity()
+            if expected and str(info["id"])!=expected:
+                raise TelegramError("That token belongs to a different bot. Use Add bot instead.")
+            try:hook=client.webhook()
+            except TelegramError:hook=None
+            return info,hook
+        def success(result):
+            info,hook=result
+            old=next((b for b in self.bots if b["info"]["id"]==info["id"]),None)
+            if old:
+                old.update(token=token.strip(),info=info,webhook=hook)
+            else:
+                self.bots.append({"token":token.strip(),"info":info,"webhook":hook,"chats":{}})
+            saved=self.save();self.refresh_bot_list(str(info["id"]))
+            if saved:self.set_status("Bot verified and encrypted locally.",GREEN)
+            elif sys.platform!="win32":self.set_status("Bot verified; session only on this platform.",AMBER)
+        self.run("Verifying bot token",job,success)
+
+    def remove_bot(self):
+        bot=self.current()
+        if not bot:return
+        if messagebox.askyesno("Remove saved bot",f"Remove {bot['info'].get('first_name','this bot')} and its saved chats from this app?\n\nThis does not delete or revoke the Telegram bot.",parent=self.root):
+            self.bots.remove(bot);saved=self.save();self.refresh_bot_list()
+            if saved:self.set_status("Saved bot removed locally.",GREEN)
+
+    def refresh_info(self):
+        bot=self.current()
+        if not bot:return
+        def job():
+            c=TelegramClient(bot["token"]);return c.identity(),c.webhook()
+        def success(result):
+            bot.update(info=result[0],webhook=result[1]);saved=self.save();self.render()
+            if saved:self.set_status("Bot information refreshed.",GREEN)
+        self.run("Refreshing bot information",job,success)
+
+    def discover(self):
+        bot=self.current()
+        if not bot:return
+        if not messagebox.askyesno("Discover available chats",
+              "This checks up to 100 pending Telegram updates without confirming them.\n\nTelegram does not provide a full membership list. If another application is polling this bot, discovery can conflict with it. Use Lookup chat instead for bots with active consumers or webhooks.\n\nContinue?",parent=self.root):
+            return
+        def job():return TelegramClient(bot["token"]).discover()
+        def success(result):
+            records,hook=result;bot["webhook"]=hook
+            chats=bot.setdefault("chats",{})
+            for record in records:chats[record["id"]]=merge_chat(chats.get(record["id"]),record)
+            saved=self.save();self.render()
+            if not saved and sys.platform=="win32":return
+            self.set_status(f"Found {len(records)} chat(s) in pending updates." if records else "No pending chat updates. Send the bot a message, or use Lookup chat.",GREEN if records else AMBER)
+        self.run("Discovering available destinations",job,success)
+
+    def manual(self):
+        bot=self.current()
+        if not bot:return
+        chat_id=simpledialog.askstring("Lookup chat","Enter numeric Chat ID or public @channel_username:",parent=self.root)
+        if chat_id:self.lookup(bot,chat_id)
+
+    def inspect(self):
+        if self.busy:return
+        bot=self.current();chat=self.current_chat()
+        if bot and chat:self.lookup(bot,chat["id"])
+
+    def lookup(self,bot,identifier):
+        def job():return TelegramClient(bot["token"]).inspect_chat(identifier,bot["info"]["id"])
+        def success(record):
+            chats=bot.setdefault("chats",{})
+            chats[record["id"]]=merge_chat(chats.get(record["id"]),record)
+            saved=self.save()
+            if self.current() is bot:self.chat_id=record["id"]
+            self.render()
+            if saved:self.set_status("Chat details retrieved.",GREEN)
+        self.run("Retrieving chat details and bot permissions",job,success)
+
+    def copy(self,value,label):
+        self.root.clipboard_clear();self.root.clipboard_append(str(value));self.set_status(f"{label} copied.",GREEN)
+
+    def copy_bot(self):
+        bot=self.current()
+        if bot:self.copy(bot["info"]["id"],"Bot ID")
+
+    def copy_username(self):
+        item=self.current_chat() or (self.current() or {}).get("info",{})
+        username=item.get("username")
+        if username:self.copy("@"+username,"Username")
+        else:self.set_status("This selection has no public username.",AMBER)
+
+    def copy_chat(self):
+        chat=self.current_chat()
+        if chat:self.copy(chat["id"],"Chat ID")
+
+    def test_message(self):
+        bot=self.current();chat=self.current_chat()
+        if not bot or not chat:return
+        message=simpledialog.askstring("Test notification","Message to send:",initialvalue="✅ Arkadia Telegram App — test notification",parent=self.root)
+        if not message or not message.strip():return
+        if not messagebox.askyesno("Confirm Telegram message",f"Send from {bot['info'].get('first_name','bot')} to {chat['name']} ({chat['id']})?",parent=self.root):
+            return
+        def job():return TelegramClient(bot["token"]).send(chat["id"],message)
+        def success(message_id):
+            self.set_status(f"Test message sent successfully (message ID {message_id}).",GREEN)
+        self.run("Sending test notification",job,success)
+
+    def forget_chat(self):
+        bot=self.current();chat=self.current_chat()
+        if bot and chat and messagebox.askyesno("Forget destination",f"Remove {chat['name']} from this local list?\nThe bot will not leave the Telegram chat.",parent=self.root):
+            del bot["chats"][chat["id"]];saved=self.save();self.chat_id=None;self.render()
+            if saved:self.set_status("Destination forgotten locally.",GREEN)
+
+    def close(self):
+        self.executor.shutdown(wait=False,cancel_futures=True)
+        self.root.destroy()
+
+
+def main():
+    root=tk.Tk()
+    if sys.platform=="win32":
+        # Single instance protects against two windows overwriting the vault.
+        import ctypes
+        from ctypes import wintypes
+        kernel=ctypes.WinDLL("kernel32",use_last_error=True)
+        kernel.CreateMutexW.argtypes=[ctypes.c_void_p,wintypes.BOOL,wintypes.LPCWSTR]
+        kernel.CreateMutexW.restype=wintypes.HANDLE
+        ctypes.set_last_error(0)
+        mutex=kernel.CreateMutexW(None,False,"Local\\ArkadiaTelegramApp")
+        if not mutex or ctypes.get_last_error()==183:
+            messagebox.showinfo("Arkadia Telegram App","The app is already running, or could not obtain its vault lock.",parent=root)
+            root.destroy();return
+    try:
+        ArkadiaApp(root)
+    except VaultError as exc:
+        messagebox.showerror("Encrypted vault",str(exc),parent=root)
+        root.destroy();return
+    root.mainloop()
+
+
+if __name__=="__main__":
+    main()
