@@ -9,7 +9,7 @@ import webbrowser
 from telegram_api import TelegramClient, TelegramError, merge_chat, utc_stamp
 from vault import BotVault, VaultError
 
-VERSION = "1.0.0"
+VERSION = "1.0.1"
 BG = "#0b1018"
 SIDEBAR = "#101824"
 PANEL = "#141f2d"
@@ -21,6 +21,47 @@ GREEN = "#52df9a"
 AMBER = "#f4b75f"
 RED = "#ff7889"
 FONT = "Segoe UI"
+
+
+def colorref(hex_color):
+    """Convert RGB hex to the Windows COLORREF (0x00BBGGRR) format."""
+    red, green, blue = bytes.fromhex(hex_color.lstrip("#"))
+    return red | (green << 8) | (blue << 16)
+
+
+def dark_titlebar(window):
+    """Apply native DWM non-client colours, retaining standard window controls."""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        from ctypes import wintypes
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        dwm = ctypes.WinDLL("dwmapi", use_last_error=True)
+        user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+        user32.GetAncestor.restype = wintypes.HWND
+        dwm.DwmSetWindowAttribute.argtypes = [wintypes.HWND, wintypes.DWORD,
+                                             ctypes.c_void_p, wintypes.DWORD]
+        dwm.DwmSetWindowAttribute.restype = ctypes.c_long
+        # Tk's winfo_id can refer to an inner child HWND; colour the outer frame.
+        hwnd = user32.GetAncestor(window.winfo_id(), 2)
+        if not hwnd:
+            return
+        def apply(attribute, value):
+            return dwm.DwmSetWindowAttribute(hwnd, attribute, ctypes.byref(value), ctypes.sizeof(value))
+        dark = wintypes.BOOL(True)
+        if apply(20, dark) != 0:
+            apply(19, dark)  # Legacy Windows 10 fallback.
+        # Explicit Windows 11 colours also work when the system theme is light.
+        apply(35, wintypes.DWORD(colorref(BG)))
+        apply(36, wintypes.DWORD(colorref(INK)))
+        apply(34, wintypes.DWORD(colorref(BORDER)))
+        user32.RedrawWindow.argtypes = [wintypes.HWND, ctypes.c_void_p, ctypes.c_void_p, wintypes.UINT]
+        user32.RedrawWindow.restype = wintypes.BOOL
+        user32.RedrawWindow(hwnd, None, None, 0x0400 | 0x0100 | 0x0001)
+    except (OSError, AttributeError, tk.TclError):
+        # Unsupported DWM configurations can retain native system colours.
+        pass
 
 
 def pretty_key(value):
@@ -57,6 +98,7 @@ class ArkadiaApp:
         self.root.protocol("WM_DELETE_WINDOW",self.close)
         self.style()
         self.build()
+        self.root.after(100,lambda:dark_titlebar(self.root))
         self.refresh_bot_list()
         self.set_status("Ready. Add a bot to get started." if not self.bots else "Saved bots loaded from Windows encrypted storage.")
         if sys.platform!="win32":
@@ -73,10 +115,14 @@ class ArkadiaApp:
         style.map("TButton",background=[("disabled","#1a2533"),("active","#344b60")],foreground=[("disabled","#607187")])
         style.configure("Accent.TButton",background=CYAN,foreground="#092026",font=(FONT,10,"bold"))
         style.map("Accent.TButton",background=[("disabled","#263b40"),("active","#70ebe3")],foreground=[("disabled","#728d90")])
-        style.configure("Treeview",background=PANEL,fieldbackground=PANEL,foreground=INK,borderwidth=0,rowheight=33,font=(FONT,10))
+        style.configure("Treeview",background=PANEL,fieldbackground=PANEL,foreground=INK,borderwidth=0,bordercolor=BORDER,lightcolor=PANEL,darkcolor=PANEL,focuscolor=BORDER,rowheight=33,font=(FONT,10))
         style.configure("Treeview.Heading",background="#1d2b3b",foreground=MUTED,font=(FONT,10,"bold"),padding=(8,8),relief="flat")
         style.map("Treeview",background=[("selected","#24464c")],foreground=[("selected",INK)])
-        style.configure("Vertical.TScrollbar",background="#34465a",troughcolor=PANEL,borderwidth=0,arrowsize=12)
+        style.configure("Dark.Vertical.TScrollbar",background="#34465a",troughcolor=PANEL,
+                        bordercolor=PANEL,lightcolor="#34465a",darkcolor="#34465a",
+                        arrowcolor=MUTED,borderwidth=0,relief="flat",arrowsize=12)
+        style.map("Dark.Vertical.TScrollbar",background=[("active","#4c627a"),("pressed","#54718b")],
+                  arrowcolor=[("active",INK)])
 
     def label(self,parent,text="",size=10,color=INK,bold=False,bg=BG,**kw):
         return tk.Label(parent,text=text,font=(FONT,size,"bold" if bold else "normal"),fg=color,bg=bg,anchor="w",**kw)
@@ -150,7 +196,7 @@ class ArkadiaApp:
         self.tree.column("type",width=82,minwidth=60,stretch=False)
         self.tree.column("id",width=130,minwidth=115,stretch=True)
         self.tree.grid(row=0,column=0,sticky="nsew")
-        scrollbar=ttk.Scrollbar(tbl,orient="vertical",command=self.tree.yview)
+        scrollbar=ttk.Scrollbar(tbl,orient="vertical",command=self.tree.yview,style="Dark.Vertical.TScrollbar")
         self.tree.configure(yscrollcommand=scrollbar.set);scrollbar.grid(row=0,column=1,sticky="ns")
         self.tree.bind("<<TreeviewSelect>>",self.chat_changed)
         self.tree.bind("<Double-1>",lambda _: self.inspect())
@@ -162,7 +208,7 @@ class ArkadiaApp:
         self.detail_title.pack(fill="x",padx=14,pady=(0,6))
         detwrap=tk.Frame(details,bg=PANEL);detwrap.pack(fill="both",expand=True,padx=12,pady=(0,8))
         self.detail=tk.Text(detwrap,bg=PANEL,fg=INK,font=(FONT,10),highlightthickness=0,borderwidth=0,wrap="word",height=11,cursor="arrow",padx=3,pady=3)
-        detscroll=ttk.Scrollbar(detwrap,orient="vertical",command=self.detail.yview)
+        detscroll=ttk.Scrollbar(detwrap,orient="vertical",command=self.detail.yview,style="Dark.Vertical.TScrollbar")
         self.detail.configure(yscrollcommand=detscroll.set);detscroll.pack(side="right",fill="y");self.detail.pack(fill="both",expand=True)
         self.detail.configure(state="disabled")
         detbtns=tk.Frame(details,bg=PANEL);detbtns.pack(fill="x",padx=12,pady=(0,12))
