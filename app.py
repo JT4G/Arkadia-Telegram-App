@@ -9,7 +9,7 @@ import webbrowser
 from telegram_api import TelegramClient, TelegramError, merge_chat, utc_stamp
 from vault import BotVault, VaultError
 
-VERSION = "1.0.1"
+VERSION = "1.0.2"
 BG = "#0b1018"
 SIDEBAR = "#101824"
 PANEL = "#141f2d"
@@ -179,7 +179,7 @@ class ArkadiaApp:
         self.btn(actions,"discover","Discover chats",self.discover,True,side="left",padx=(0,7))
         self.btn(actions,"manual","Lookup chat",self.manual,side="left",padx=(0,7))
         self.btn(actions,"refresh","Refresh bot info",self.refresh_info,side="left",padx=(0,7))
-        self.btn(actions,"copybot","Copy Bot ID",self.copy_bot,side="right")
+        self.btn(actions,"copyid","Copy Bot ID",self.copy_selected_id,side="right")
         self.btn(actions,"copyname","Copy username",self.copy_username,side="right",padx=(0,7))
         middle=tk.Frame(right,bg=BG);middle.grid(row=2,column=0,sticky="nsew")
         middle.grid_columnconfigure(0,weight=3,minsize=420)
@@ -200,6 +200,15 @@ class ArkadiaApp:
         self.tree.configure(yscrollcommand=scrollbar.set);scrollbar.grid(row=0,column=1,sticky="ns")
         self.tree.bind("<<TreeviewSelect>>",self.chat_changed)
         self.tree.bind("<Double-1>",lambda _: self.inspect())
+        self.tree.bind("<Button-3>",self.chat_context_menu)
+        self.tree.bind("<Control-c>",self.copy_chat_shortcut)
+        self.tree.bind("<Control-C>",self.copy_chat_shortcut)
+        self.chat_menu=tk.Menu(self.root,tearoff=False,bg=PANEL,fg=INK,
+                               activebackground="#24464c",activeforeground=INK)
+        self.chat_menu.add_command(label="Copy Chat ID",command=self.copy_chat)
+        self.chat_menu.add_command(label="Copy username",command=self.copy_username)
+        self.chat_menu.add_separator()
+        self.chat_menu.add_command(label="Inspect permissions",command=self.inspect)
         self.label(tablebox,"Telegram does not expose a full chat-membership list.",9,MUTED,bg=PANEL,wraplength=400).pack(anchor="w",padx=14,pady=(0,12))
 
         details=self.panel(middle);details.grid(row=0,column=1,sticky="nsew")
@@ -242,6 +251,7 @@ class ArkadiaApp:
 
     def update_buttons(self):
         bot=bool(self.current());chat=bool(self.current_chat())
+        self.buttons["copyid"].configure(text="Copy Chat ID" if chat else "Copy Bot ID")
         for name,b in self.buttons.items():
             enabled=not self.busy and (name=="add" or (bot and name not in {"inspect","copychat","test","forget"}) or (chat and name in {"inspect","copychat","test","forget"}))
             b.configure(state="normal" if enabled else "disabled")
@@ -295,7 +305,7 @@ class ArkadiaApp:
                 self.hook_title.configure(text="Unknown",fg=AMBER);self.hook_sub.configure(text="Refresh bot info to check.")
             else:
                 self.hook_title.configure(text="Configured" if hook["configured"] else "Not configured",fg=AMBER if hook["configured"] else GREEN)
-                self.hook_sub.configure(text=f"{hook.get('pending',0)} pending updates"+(f"  ·  {hook['host']}" if hook["host"] else ""))
+                self.hook_sub.configure(text=f"{hook.get('pending',0)} incoming updates waiting"+(f"  ·  {hook['host']}" if hook["host"] else ""))
             chats=bot.get("chats",{})
             self.chat_count.configure(text=str(len(chats)),fg=INK)
             self.chat_sub.configure(text="Private chats, groups and channels")
@@ -330,8 +340,11 @@ class ArkadiaApp:
             for key,value in info.items():
                 if isinstance(value,bool):
                     lines.append(f"{pretty_key(key)}: {'Yes' if value else 'No'}")
+            if hook:
+                lines.extend(["",f"Incoming updates waiting: {hook.get('pending',0)}",
+                              "These are incoming events awaiting delivery or acknowledgement, not failed outgoing messages."])
             if hook.get("configured"):
-                lines.extend(["","Webhook",f"Host: {hook.get('host','—')}",f"Pending updates: {hook.get('pending',0)}",f"Last error: {local_date(hook.get('last_error_date'))}"])
+                lines.extend(["","Webhook",f"Host: {hook.get('host','—')}",f"Last error: {local_date(hook.get('last_error_date'))}"])
             lines.extend(["","Select a chat to view its details and send a test message."])
         else:
             self.detail_title.configure(text="Get started")
@@ -342,6 +355,23 @@ class ArkadiaApp:
         selection=self.tree.selection()
         self.chat_id=selection[0] if selection else None
         self.render_detail();self.update_buttons()
+
+    def chat_context_menu(self,event):
+        if self.busy:return
+        row=self.tree.identify_row(event.y)
+        if not row:return
+        self.tree.selection_set(row);self.tree.focus(row);self.chat_changed()
+        chat=self.current_chat()
+        if not chat:return
+        self.chat_menu.entryconfigure("Copy username",state="normal" if chat.get("username") else "disabled")
+        try:
+            self.chat_menu.tk_popup(event.x_root,event.y_root)
+        finally:
+            self.chat_menu.grab_release()
+
+    def copy_chat_shortcut(self,_=None):
+        if not self.busy:self.copy_chat()
+        return "break"
 
     def run(self,label,job,success):
         if self.busy:
@@ -455,6 +485,10 @@ class ArkadiaApp:
 
     def copy(self,value,label):
         self.root.clipboard_clear();self.root.clipboard_append(str(value));self.set_status(f"{label} copied.",GREEN)
+
+    def copy_selected_id(self):
+        if self.current_chat():self.copy_chat()
+        else:self.copy_bot()
 
     def copy_bot(self):
         bot=self.current()
