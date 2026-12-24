@@ -4,6 +4,8 @@ A Windows desktop utility for managing multiple Telegram bots, discovering
 available notification destinations and checking permissions. Created by
 [JT4G](https://jt4g.com).
 
+![Arkadia Telegram App v1.0.9 — Windows desktop interface](docs/arkadia-telegram-app.webp)
+
 ## Features
 
 - Save multiple verified BotFather tokens in a local Windows DPAPI-encrypted
