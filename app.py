@@ -9,7 +9,7 @@ import webbrowser
 from telegram_api import TelegramClient, TelegramError, merge_chat, utc_stamp
 from vault import BotVault, VaultError
 
-VERSION = "1.0.5"
+VERSION = "1.0.6"
 BG = "#0b1018"
 SIDEBAR = "#101824"
 PANEL = "#141f2d"
@@ -610,13 +610,98 @@ class ArkadiaApp:
             return
         self.copy(destination_table_text(rows),f"{len(rows)} destination{'s' if len(rows)!=1 else ''}")
 
+    def compose_test_message(self,bot,chat):
+        """Confirmation and editable message in a single modal window."""
+        dialog=tk.Toplevel(self.root,bg=BG)
+        dialog.withdraw()
+        dialog.title("Send test notification")
+        dialog.transient(self.root)
+        dialog.minsize(560,360)
+        result=None
+
+        def cancel(_=None):
+            dialog.destroy()
+            return "break"
+
+        dialog.protocol("WM_DELETE_WINDOW",cancel)
+        dialog.bind("<Escape>",cancel)
+        container=tk.Frame(dialog,bg=BG)
+        container.pack(fill="both",expand=True,padx=22,pady=20)
+        self.label(container,"Send test notification",18,bold=True).pack(anchor="w")
+
+        target=self.panel(container)
+        target.pack(fill="x",pady=(14,16))
+        info=bot["info"]
+        sender=info.get("first_name") or info.get("username") or "Telegram bot"
+        if info.get("username"):
+            sender+="  ·  @"+info["username"]
+        self.label(target,"FROM",9,MUTED,bold=True,bg=PANEL).pack(anchor="w",padx=12,pady=(10,2))
+        self.label(target,sender,11,bg=PANEL,wraplength=500,justify="left").pack(fill="x",padx=12)
+        self.label(target,"TO",9,MUTED,bold=True,bg=PANEL).pack(anchor="w",padx=12,pady=(10,2))
+        self.label(target,chat["name"],12,CYAN,bold=True,bg=PANEL,wraplength=500,justify="left").pack(fill="x",padx=12)
+        self.label(target,f"{chat['type'].capitalize()}  ·  Chat ID: {chat['id']}",10,MUTED,bg=PANEL).pack(anchor="w",padx=12,pady=(4,10))
+
+        self.label(container,"Message",11,bold=True).pack(anchor="w",pady=(0,6))
+        editor_frame=self.panel(container)
+        editor_frame.pack(fill="both",expand=True)
+        editor=tk.Text(editor_frame,bg=PANEL,fg=INK,insertbackground=CYAN,
+                       selectbackground="#24464c",selectforeground=INK,
+                       font=(FONT,11),relief="flat",borderwidth=0,highlightthickness=0,
+                       wrap="word",width=50,height=5,padx=11,pady=10,undo=True)
+        scrollbar=ttk.Scrollbar(editor_frame,orient="vertical",command=editor.yview,style="Dark.Vertical.TScrollbar")
+        editor.configure(yscrollcommand=scrollbar.set)
+        scrollbar.pack(side="right",fill="y")
+        editor.pack(side="left",fill="both",expand=True)
+        editor.insert("1.0","✅ Arkadia Telegram App — test notification")
+        count=self.label(container,"",9,MUTED)
+        count.pack(anchor="e",pady=(5,10))
+        actions=tk.Frame(container,bg=BG)
+        actions.pack(fill="x")
+
+        def confirm():
+            nonlocal result
+            message=editor.get("1.0","end-1c")
+            if not message.strip() or len(message)>4096:
+                return
+            result=message
+            dialog.destroy()
+
+        # Only clicking the explicit Send button (or activating it with the
+        # keyboard) sends; Enter in the editor inserts a newline.
+        send=ttk.Button(actions,text="Send message",command=confirm,style="Accent.TButton")
+        send.pack(side="right")
+        ttk.Button(actions,text="Cancel",command=cancel).pack(side="right",padx=(0,8))
+
+        def update_count(_=None):
+            message=editor.get("1.0","end-1c")
+            valid=bool(message.strip()) and len(message)<=4096
+            count.configure(text=f"{len(message):,} / 4,096 characters",fg=RED if len(message)>4096 else MUTED)
+            send.configure(state="normal" if valid else "disabled")
+            if editor.edit_modified():
+                editor.edit_modified(False)
+
+        editor.bind("<<Modified>>",update_count)
+        update_count()
+        dialog.update_idletasks()
+        width=max(620,dialog.winfo_reqwidth())
+        height=max(480,dialog.winfo_reqheight())
+        x=self.root.winfo_rootx()+(self.root.winfo_width()-width)//2
+        y=self.root.winfo_rooty()+(self.root.winfo_height()-height)//2
+        dialog.geometry(f"{width}x{height}{x:+d}{y:+d}")
+        dialog.deiconify()
+        dialog.wait_visibility()
+        dark_titlebar(dialog)
+        dialog.grab_set()
+        editor.focus_set()
+        self.root.wait_window(dialog)
+        return result
+
     def test_message(self):
+        if self.busy:return
         bot=self.current();chat=self.current_chat()
         if not bot or not chat:return
-        message=simpledialog.askstring("Test notification","Message to send:",initialvalue="✅ Arkadia Telegram App — test notification",parent=self.root)
-        if not message or not message.strip():return
-        if not messagebox.askyesno("Confirm Telegram message",f"Send from {bot['info'].get('first_name','bot')} to {chat['name']} ({chat['id']})?",parent=self.root):
-            return
+        message=self.compose_test_message(bot,chat)
+        if not message or not message.strip() or len(message)>4096:return
         def job():return TelegramClient(bot["token"]).send(chat["id"],message)
         def success(message_id):
             self.set_status(f"Test message sent successfully (message ID {message_id}).",GREEN)

@@ -4,7 +4,7 @@ import sys
 import tempfile
 import unittest
 import urllib.error
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from app import ArkadiaApp, destination_table_text
 from pathlib import Path
 
@@ -125,6 +125,46 @@ class ClipboardTests(unittest.TestCase):
         app.current.return_value=None
         ArkadiaApp.copy_all_destinations(app)
         app.copy.assert_not_called()
+
+
+class TestMessageTests(unittest.TestCase):
+    def setUp(self):
+        self.app=Mock()
+        self.app.busy=False
+        self.bot={"token":TOKEN,"info":{"first_name":"Test bot","id":1}}
+        self.chat={"id":"-100123","name":"Alerts","type":"channel"}
+        self.app.current.return_value=self.bot
+        self.app.current_chat.return_value=self.chat
+
+    def test_cancel_and_invalid_messages_never_send(self):
+        for value in (None,"","   ","a"*4097):
+            with self.subTest(value=str(value)[:20]):
+                self.app.compose_test_message.return_value=value
+                ArkadiaApp.test_message(self.app)
+                self.app.run.assert_not_called()
+
+    def test_one_confirmed_message_to_displayed_destination(self):
+        message="First line\nSecond line"
+        self.app.compose_test_message.return_value=message
+        ArkadiaApp.test_message(self.app)
+        self.app.compose_test_message.assert_called_once_with(self.bot,self.chat)
+        self.app.run.assert_called_once()
+        _,job,success=self.app.run.call_args.args
+        with patch("app.TelegramClient") as client:
+            client.return_value.send.return_value=42
+            self.assertEqual(job(),42)
+            client.assert_called_once_with(TOKEN)
+            client.return_value.send.assert_called_once_with("-100123",message)
+        success(42)
+        self.assertIn("42",self.app.set_status.call_args.args[0])
+
+    def test_busy_or_missing_destination_does_not_open_composer(self):
+        self.app.busy=True
+        ArkadiaApp.test_message(self.app)
+        self.app.busy=False
+        self.app.current_chat.return_value=None
+        ArkadiaApp.test_message(self.app)
+        self.app.compose_test_message.assert_not_called()
 
 
 class VaultTests(unittest.TestCase):
