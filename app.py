@@ -9,7 +9,7 @@ import webbrowser
 from telegram_api import TelegramClient, TelegramError, merge_chat, utc_stamp
 from vault import BotVault, VaultError
 
-VERSION = "1.0.8"
+VERSION = "1.0.9"
 BG = "#0b1018"
 SIDEBAR = "#101824"
 PANEL = "#141f2d"
@@ -152,10 +152,21 @@ class ArkadiaApp:
         top.pack(fill="x",padx=22,pady=(18,14))
         logo=tk.Label(top,text="A",font=(FONT,20,"bold"),fg=CYAN,bg="#153c42",width=3,height=1,padx=5,pady=7)
         logo.pack(side="left",padx=(0,13))
+        branding=tk.Frame(top,bg=BG)
+        branding.pack(side="right",anchor="e",padx=(16,0))
+        self.label(branding,f"Version {VERSION}",10,MUTED,bold=True).pack(anchor="e")
+        attribution=tk.Frame(branding,bg=BG)
+        attribution.pack(anchor="e",pady=(5,0))
+        self.label(attribution,"Created by JT4G  ·  ",10,MUTED).pack(side="left")
+        credit=self.label(attribution,"jt4g.com",10,CYAN,cursor="hand2",takefocus=True)
+        credit.configure(font=(FONT,10,"underline"))
+        credit.pack(side="left")
+        credit.bind("<Button-1>",lambda _:webbrowser.open("https://jt4g.com"))
+        credit.bind("<Return>",lambda _:webbrowser.open("https://jt4g.com"))
+        credit.bind("<space>",lambda _:webbrowser.open("https://jt4g.com"))
         title=tk.Frame(top,bg=BG);title.pack(side="left")
         self.label(title,"Arkadia Telegram App",22,bold=True).pack(anchor="w")
         self.label(title,"Bot management & notification destinations",10,MUTED).pack(anchor="w")
-        self.label(top,"LOCAL • WINDOWS",10,CYAN,bold=True).pack(side="right",anchor="e")
         body=tk.Frame(self.root,bg=BG)
         body.pack(fill="both",expand=True,padx=22)
         body.grid_columnconfigure(1,weight=1)
@@ -234,13 +245,6 @@ class ArkadiaApp:
         self.btn(detbtns,"test","Send test message",self.test_message,True,fill="x",pady=(0,6))
         self.btn(detbtns,"forget","Forget destination",self.forget_chat,fill="x")
         status=tk.Frame(self.root,bg=BG);status.pack(fill="x",padx=22,pady=(11,13))
-        # Reserve the credit space before the expanding status label.
-        credit=self.label(status,"Created by JT4G  ·  jt4g.com",10,CYAN,cursor="hand2",takefocus=True)
-        credit.pack(side="right",padx=(12,0))
-        credit.configure(font=(FONT,10,"underline"))
-        credit.bind("<Button-1>",lambda _:webbrowser.open("https://jt4g.com"))
-        credit.bind("<Return>",lambda _:webbrowser.open("https://jt4g.com"))
-        credit.bind("<space>",lambda _:webbrowser.open("https://jt4g.com"))
         self.status=self.label(status,"",10,MUTED,wraplength=900)
         self.status.pack(side="left",fill="x",expand=True)
 

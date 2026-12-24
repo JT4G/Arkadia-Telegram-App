@@ -1,4 +1,4 @@
-## Arkadia Telegram App — first public release
+## Arkadia Telegram App v1.0.9
 
 A local Windows utility for managing Telegram notification bots and destinations.
 
@@ -6,7 +6,7 @@ A local Windows utility for managing Telegram notification bots and destinations
 - Discover and look up chats, inspect bot permissions, and view webhook status.
 - Copy individual Chat IDs or the entire destination table.
 - Dark desktop interface and repeatable test-message composer with inline delivery feedback.
-- Visible Created by JT4G attribution and clickable jt4g.com link.
+- Version number, Created by JT4G attribution and clickable jt4g.com link in the top-right header.
 
 ### Downloads
 
